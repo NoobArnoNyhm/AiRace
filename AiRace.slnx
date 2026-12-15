@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AiRace.Core/AiRace.Core.csproj" />
+    <Project Path="src/AiRace/AiRace.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AiRace.Tests/AiRace.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,83 @@
+<Window x:Class="AiRace.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="AI Conversation Race" Height="760" Width="1100" MinHeight="600" MinWidth="900"
+        Closing="Window_Closing">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" TextWrapping="Wrap" Margin="0,0,0,10"
+                   Text="Select two Ollama models, enter a topic, and start a discussion. Model A always speaks first. The conversation is saved after every completed response." />
+
+        <Grid Grid.Row="1" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                <TextBlock Text="Model A (speaks first)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ComboBox x:Name="ModelAComboBox" MinWidth="280" IsEditable="False" SelectionChanged="ModelSelectionChanged" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                <TextBlock Text="Model B (speaks second)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ComboBox x:Name="ModelBComboBox" MinWidth="280" IsEditable="False" SelectionChanged="ModelSelectionChanged" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
+                <Button x:Name="RefreshModelsButton" Content="Refresh models" Padding="12,6" Click="RefreshModelsButton_Click" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="2" Margin="0,0,0,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Text="Topic / statement (required)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBox Grid.Row="1" x:Name="TopicTextBox" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" MinHeight="60" MaxHeight="120" Margin="0,0,0,8"
+                     TextChanged="TopicTextBox_TextChanged"/>
+
+            <TextBlock Grid.Row="2" Text="Shared system prompt (optional, sent unchanged to both models)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBox Grid.Row="3" x:Name="SystemPromptTextBox" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" MinHeight="70" MaxHeight="140"/>
+        </Grid>
+
+        <GroupBox Grid.Row="3" Header="Conversation transcript" Margin="0,0,0,8">
+            <TextBox x:Name="TranscriptTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                     FontFamily="Consolas" FontSize="12" />
+        </GroupBox>
+
+        <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="StartButton" Content="Start" Width="100" Padding="8,6" Margin="0,0,8,0" Click="StartButton_Click"/>
+            <Button x:Name="StopButton" Content="Stop" Width="100" Padding="8,6" Margin="0,0,8,0" Click="StopButton_Click" IsEnabled="False"/>
+            <TextBlock x:Name="StateTextBlock" VerticalAlignment="Center" FontWeight="SemiBold" Text="State: Idle"/>
+        </StackPanel>
+
+        <Border Grid.Row="5" BorderBrush="#DDD" BorderThickness="1" Padding="8" Background="#FAFAFA">
+            <StackPanel>
+                <TextBlock x:Name="StatusTextBlock" TextWrapping="Wrap"
+                           Text="Ready. Configure the Ollama URL in appsettings.json if needed, then refresh models." />
+                <TextBlock x:Name="ContextUsageTextBlock" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#444"
+                           Text="Context usage: (no requests yet). Estimates are approximate; Ollama token counts shown when reported." />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
