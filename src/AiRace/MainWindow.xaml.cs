@@ -1,20 +1,30 @@
 using System.IO;
 using System.Net.Http;
-using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Media;
 using AiRace.Core;
 
 namespace AiRace;
 
-public partial class MainWindow : Window, IConversationCallbacks
+public sealed class ChessSquareDisplay
+{
+    public string Square { get; set; } = string.Empty;
+    public string PieceSymbol { get; set; } = string.Empty;
+    public Color SquareColor { get; set; }
+}
+
+public partial class MainWindow : Window, IConversationCallbacks, IChessGameCallbacks
 {
     private readonly AppSettings _settings;
     private readonly OllamaClient _client;
     private readonly ChatTranscriptStore _store;
+    private readonly ChessTranscriptStore _chessStore;
     private readonly ConversationController _controller;
+    private readonly ChessGameController _chessController;
     private readonly HttpClient _httpClient;
     private bool _isClosingAfterStop;
+    private bool _isClosingAfterChessCancel;
     private bool _modelsLoaded;
 
     public MainWindow()
@@ -31,7 +41,12 @@ public partial class MainWindow : Window, IConversationCallbacks
 
         var chatsDir = Path.Combine(AppContext.BaseDirectory, "chats");
         _store = new ChatTranscriptStore(chatsDir);
+        _chessStore = new ChessTranscriptStore(Path.Combine(chatsDir, "chess"));
         _controller = new ConversationController(_client, _store);
+        _chessController = new ChessGameController(_client, _chessStore);
+
+        ChessSystemPromptTextBox.Text = ChessPromptBuilder.DefaultSystemPrompt;
+        RenderChessBoard(Array.Empty<SquareView>());
 
         StatusTextBlock.Text = $"Ready. Ollama: {_settings.OllamaBaseUrl}. Chats: {_store.ChatsDirectory}. Refreshing models...";
         Loaded += async (_, _) => await LoadModelsAsync();
@@ -40,7 +55,6 @@ public partial class MainWindow : Window, IConversationCallbacks
 
     private static AppSettings LoadSettings()
     {
-        // Look for appsettings.json next to the executable first, then in working directory.
         var candidates = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "appsettings.json"),
@@ -70,18 +84,19 @@ public partial class MainWindow : Window, IConversationCallbacks
             }
             catch
             {
-                // Fall back to defaults; surface later via status.
+                // Fall back to defaults.
             }
         }
-
         return new AppSettings();
     }
 
+    private bool AnyModeBusy => _controller.IsRunning || _chessController.IsRunning;
+
     private async Task LoadModelsAsync()
     {
-        if (_controller.IsRunning)
+        if (AnyModeBusy)
         {
-            SetStatus("Cannot refresh models while a discussion is running.");
+            SetStatus("Cannot refresh models while a discussion or chess game is running.");
             return;
         }
 
@@ -90,6 +105,7 @@ public partial class MainWindow : Window, IConversationCallbacks
             SetBusyStatus("Loading models from Ollama...");
             RefreshModelsButton.IsEnabled = false;
             StartButton.IsEnabled = false;
+            ChessStartButton.IsEnabled = false;
 
             var models = await _client.GetModelNamesAsync();
 
@@ -105,18 +121,16 @@ public partial class MainWindow : Window, IConversationCallbacks
             }
             else
             {
-                // Preserve selections if possible (not during running, but defensive).
                 var prevA = ModelAComboBox.SelectedItem as string;
                 var prevB = ModelBComboBox.SelectedItem as string;
 
                 ModelAComboBox.ItemsSource = models;
                 ModelBComboBox.ItemsSource = models;
-
                 ModelAComboBox.SelectedItem = models.Contains(prevA ?? string.Empty) ? prevA : models[0];
                 ModelBComboBox.SelectedItem = models.Contains(prevB ?? string.Empty) ? prevB : (models.Count > 1 ? models[1] : models[0]);
 
                 _modelsLoaded = true;
-                SetStatus($"Loaded {models.Count} model(s) from {_settings.OllamaBaseUrl}. Chats will be saved to: {_store.ChatsDirectory}");
+                SetStatus($"Loaded {models.Count} model(s) from {_settings.OllamaBaseUrl}. Chats: {_store.ChatsDirectory}. Chess logs: {_chessStore.Directory}");
             }
         }
         catch (Exception ex)
@@ -132,22 +146,17 @@ public partial class MainWindow : Window, IConversationCallbacks
         }
         finally
         {
-            RefreshModelsButton.IsEnabled = !_controller.IsRunning;
             UpdateUiState();
         }
     }
 
-    private async void RefreshModelsButton_Click(object sender, RoutedEventArgs e)
-    {
-        await LoadModelsAsync();
-    }
+    private async void RefreshModelsButton_Click(object sender, RoutedEventArgs e) => await LoadModelsAsync();
 
-    private void TopicTextBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
-    {
-        UpdateUiState();
-    }
+    private void TopicTextBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) => UpdateUiState();
 
-    private void ModelSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void ModelSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateUiState();
+
+    private void ModeTabControl_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         UpdateUiState();
     }
@@ -159,31 +168,71 @@ public partial class MainWindow : Window, IConversationCallbacks
         var modelA = ModelAComboBox.SelectedItem as string;
         var modelB = ModelBComboBox.SelectedItem as string;
 
-        if (!_modelsLoaded)
+        if (!CanStartMode(modelA, modelB, out var error, chessMode: false))
         {
-            SetStatus("Cannot start: models are not loaded. Refresh models after confirming Ollama is reachable.");
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(modelA) || string.IsNullOrWhiteSpace(modelB))
-        {
-            SetStatus("Cannot start: select both Model A and Model B.");
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(topic))
-        {
-            SetStatus("Cannot start: topic/statement is required.");
+            SetStatus(error!);
+            UpdateUiState();
             return;
         }
 
-        var request = new ConversationStartRequest(topic, systemPrompt, modelA, modelB);
-        if (!_controller.TryStart(request, this, out var error))
+        var request = new ConversationStartRequest(topic, systemPrompt, modelA!, modelB!);
+        if (!_controller.TryStart(request, this, out error))
         {
             SetStatus(error ?? "Could not start conversation.");
             UpdateUiState();
             return;
         }
-
         UpdateUiState();
+    }
+
+    private void ChessStartButton_Click(object sender, RoutedEventArgs e)
+    {
+        var modelA = ModelAComboBox.SelectedItem as string;
+        var modelB = ModelBComboBox.SelectedItem as string;
+
+        if (!CanStartMode(modelA, modelB, out var error, chessMode: true))
+        {
+            SetStatus(error!);
+            UpdateUiState();
+            return;
+        }
+
+        var request = new ChessGameStartRequest(modelA!, modelB!, ChessSystemPromptTextBox.Text ?? string.Empty);
+        if (!_chessController.TryStart(request, this, out error))
+        {
+            SetStatus(error ?? "Could not start chess game.");
+            UpdateUiState();
+            return;
+        }
+
+        ChessMovesTextBox.Clear();
+        UpdateUiState();
+    }
+
+    private bool CanStartMode(string? modelA, string? modelB, out string? error, bool chessMode)
+    {
+        if (!_modelsLoaded)
+        {
+            error = "Cannot start: models are not loaded. Refresh models after confirming Ollama is reachable.";
+            return false;
+        }
+        if (AnyModeBusy)
+        {
+            error = "Cannot start: another discussion or chess game is already running.";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(modelA) || string.IsNullOrWhiteSpace(modelB))
+        {
+            error = "Cannot start: select both Model A and Model B.";
+            return false;
+        }
+        if (!chessMode && string.IsNullOrWhiteSpace(TopicTextBox.Text))
+        {
+            error = "Cannot start: topic/statement is required.";
+            return false;
+        }
+        error = null;
+        return true;
     }
 
     private void StopButton_Click(object sender, RoutedEventArgs e)
@@ -194,46 +243,53 @@ public partial class MainWindow : Window, IConversationCallbacks
         UpdateUiState();
     }
 
+    private void ChessCancelButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_chessController.State != ChessGameState.Running) return;
+        ChessCancelButton.IsEnabled = false;
+        _chessController.RequestCancel(this);
+        UpdateUiState();
+    }
+
     private void UpdateUiState()
     {
         var state = _controller.State;
-        StateTextBlock.Text = $"State: {state}";
-
-        var idle = state == ConversationState.Idle;
+        var chessState = _chessController.State;
+        var anyBusy = AnyModeBusy;
+        var idle = !anyBusy;
         var running = state == ConversationState.Running;
 
-        TopicTextBox.IsEnabled = idle;
-        SystemPromptTextBox.IsEnabled = idle;
+        StateTextBlock.Text = $"State: {state}";
+        ChessStateTextBlock.Text = $"Chess state: {chessState}";
+
+        TopicTextBox.IsEnabled = state == ConversationState.Idle && !_chessController.IsRunning;
+        SystemPromptTextBox.IsEnabled = state == ConversationState.Idle && !_chessController.IsRunning;
+        ChessSystemPromptTextBox.IsEnabled = chessState == ChessGameState.Idle && !_controller.IsRunning;
+
         ModelAComboBox.IsEnabled = idle;
         ModelBComboBox.IsEnabled = idle;
         RefreshModelsButton.IsEnabled = idle;
 
-        StartButton.IsEnabled = idle && _modelsLoaded
-            && ModelAComboBox.SelectedItem is string
-            && ModelBComboBox.SelectedItem is string
-            && !string.IsNullOrWhiteSpace(TopicTextBox.Text);
+        var selected = ModelAComboBox.SelectedItem is string && ModelBComboBox.SelectedItem is string;
+        StartButton.IsEnabled = state == ConversationState.Idle && !_chessController.IsRunning
+            && _modelsLoaded && selected && !string.IsNullOrWhiteSpace(TopicTextBox.Text);
+        ChessStartButton.IsEnabled = chessState == ChessGameState.Idle && !_controller.IsRunning
+            && _modelsLoaded && selected;
 
         StopButton.IsEnabled = running;
+        ChessCancelButton.IsEnabled = chessState == ChessGameState.Running;
     }
 
     private void SetStatus(string message)
     {
-        if (Dispatcher.CheckAccess())
-        {
-            StatusTextBlock.Text = message;
-        }
-        else
-        {
-            Dispatcher.Invoke(() => StatusTextBlock.Text = message);
-        }
+        if (Dispatcher.CheckAccess()) StatusTextBlock.Text = message;
+        else Dispatcher.Invoke(() => StatusTextBlock.Text = message);
     }
 
-    private void SetBusyStatus(string message)
-    {
-        StatusTextBlock.Text = message;
-    }
+    private void SetBusyStatus(string message) => StatusTextBlock.Text = message;
 
-    // IConversationCallbacks - may be called from background thread.
+    // ---- IConversationCallbacks ----
+
     public void OnStateChanged(ConversationState state, string statusMessage)
     {
         Dispatcher.Invoke(() =>
@@ -241,11 +297,14 @@ public partial class MainWindow : Window, IConversationCallbacks
             StateTextBlock.Text = $"State: {state}";
             StatusTextBlock.Text = statusMessage;
             UpdateUiState();
-
-            // If we were closing and the conversation finished, close now.
             if (_isClosingAfterStop && state == ConversationState.Idle)
             {
                 _isClosingAfterStop = false;
+                Close();
+            }
+            else if (_isClosingAfterChessCancel && state == ConversationState.Idle && !_chessController.IsRunning)
+            {
+                _isClosingAfterChessCancel = false;
                 Close();
             }
         });
@@ -259,7 +318,7 @@ public partial class MainWindow : Window, IConversationCallbacks
             TranscriptTextBox.AppendText(headerText);
             TranscriptTextBox.AppendText(Environment.NewLine);
             TranscriptTextBox.ScrollToEnd();
-            ContextUsageTextBlock.Text = "Context usage: (no requests yet). Estimates are approximate; Ollama token counts shown when reported.";
+            ContextUsageTextBlock.Text = NoUsageText;
         });
     }
 
@@ -280,7 +339,7 @@ public partial class MainWindow : Window, IConversationCallbacks
             var bActual = totals.ModelBPromptTokensActual.HasValue ? totals.ModelBPromptTokensActual.Value.ToString() : "n/a";
             ContextUsageTextBlock.Text =
                 $"Context usage (estimate): " +
-                $"Model A: reqs={totals.ModelARequests}, current/last prompt~{(usage.Slot == ModelSlot.A ? usage.EstimatedPromptTokens : 0)} tok (see last), total prompt est.={totals.ModelAPromptTokensEstimated} tok, Ollama prompt total={aActual}. " +
+                $"Model A: reqs={totals.ModelARequests}, total prompt est.={totals.ModelAPromptTokensEstimated} tok, Ollama prompt total={aActual}. " +
                 $"Model B: reqs={totals.ModelBRequests}, total prompt est.={totals.ModelBPromptTokensEstimated} tok, Ollama prompt total={bActual}. " +
                 $"Last: {usage.ToDisplayString()} (token counts are approximate; Ollama prompt_eval_count is used when reported).";
         });
@@ -291,35 +350,140 @@ public partial class MainWindow : Window, IConversationCallbacks
         Dispatcher.Invoke(() =>
         {
             StatusTextBlock.Text = message;
-            // Also append a visible marker to transcript for context.
             TranscriptTextBox.AppendText("[ERROR] " + message + Environment.NewLine + Environment.NewLine);
             TranscriptTextBox.ScrollToEnd();
         });
     }
 
+    // ---- IChessGameCallbacks ----
+
+    public void OnStateChanged(ChessGameState state, string statusMessage)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            ChessStateTextBlock.Text = $"Chess state: {state}";
+            StatusTextBlock.Text = statusMessage;
+            UpdateUiState();
+            if (_isClosingAfterChessCancel && state == ChessGameState.Idle && !_controller.IsRunning)
+            {
+                _isClosingAfterChessCancel = false;
+                Close();
+            }
+        });
+    }
+
+    public void OnGameReset(string board, IReadOnlyList<SquareView> squares, string fen)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            ChessMovesTextBox.Clear();
+            RenderChessBoard(squares);
+            ChessTurnTextBlock.Text = "White to move. Chess game started.";
+            ContextUsageTextBlock.Text = NoUsageText;
+        });
+    }
+
+    public void OnMoveApplied(ChessMoveRecord move, string board, IReadOnlyList<SquareView> squares, string fen, IReadOnlyList<ChessMoveRecord> allMoves)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            RenderChessBoard(squares);
+            ChessTurnTextBlock.Text = $"Last move: {move.Number}{(move.Side == ChessSide.White ? "." : "...")} {move.Uci} ({move.Slot.Label()}, {move.ModelName})";
+
+            ChessMovesTextBox.AppendText(FormatMoveForView(move) + Environment.NewLine);
+            ChessMovesTextBox.ScrollToEnd();
+        });
+    }
+
+    public void OnInvalidAttempt(ChessInvalidAttempt attempt, int consecutiveCount)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            ChessMovesTextBox.AppendText($"INVALID ({consecutiveCount}/5) {attempt.Slot.Label()} ({attempt.ModelName}): '{attempt.RawResponse}' — {attempt.Reason}" + Environment.NewLine);
+            ChessMovesTextBox.ScrollToEnd();
+        });
+    }
+
+    public void OnGameLogEntry(string entry)
+    {
+        Dispatcher.Invoke(() => StatusTextBlock.Text = entry);
+    }
+
+    public void OnResult(string message, string? loser)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            ChessMovesTextBox.AppendText(Environment.NewLine + "RESULT: " + message + Environment.NewLine);
+            ChessMovesTextBox.ScrollToEnd();
+            ChessTurnTextBlock.Text = message;
+            StatusTextBlock.Text = message;
+        });
+    }
+
+    private static string NoUsageText => "Context usage: (no requests yet). Estimates are approximate; Ollama token counts shown when reported.";
+
+    private void UpdateContextUsage(ContextUsage usage, ContextUsageTotals totals)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            var aActual = totals.ModelAPromptTokensActual.HasValue ? totals.ModelAPromptTokensActual.Value.ToString() : "n/a";
+            var bActual = totals.ModelBPromptTokensActual.HasValue ? totals.ModelBPromptTokensActual.Value.ToString() : "n/a";
+            ContextUsageTextBlock.Text =
+                $"Context usage (estimate): " +
+                $"Model A: reqs={totals.ModelARequests}, total prompt est.={totals.ModelAPromptTokensEstimated} tok, Ollama prompt total={aActual}. " +
+                $"Model B: reqs={totals.ModelBRequests}, total prompt est.={totals.ModelBPromptTokensEstimated} tok, Ollama prompt total={bActual}. " +
+                $"Last: {usage.ToDisplayString()} (token counts are approximate; Ollama prompt_eval_count is used when reported).";
+        });
+    }
+
+    private static string FormatMoveForView(ChessMoveRecord m)
+    {
+        var prefix = m.Number + (m.Side == ChessSide.White ? "." : "...");
+        var san = string.IsNullOrWhiteSpace(m.San) ? string.Empty : $" ({m.San})";
+        return $"{prefix} {m.Slot.Label()} ({m.ModelName}): {m.Uci}{san}";
+    }
+
+    private void RenderChessBoard(IReadOnlyList<SquareView> squares)
+    {
+        var list = new List<ChessSquareDisplay>();
+        for (var i = 0; i < 64; i++)
+        {
+            var sq = i < squares.Count ? squares[i] : new SquareView(string.Empty, string.Empty);
+            var fileIndex = i % 8;
+            var rankIndex = i / 8;
+            var light = (fileIndex + rankIndex) % 2 == 0;
+            list.Add(new ChessSquareDisplay
+            {
+                Square = sq.Square,
+                PieceSymbol = string.IsNullOrWhiteSpace(sq.PieceSymbol) ? string.Empty : sq.PieceSymbol,
+                SquareColor = light ? Colors.SandyBrown : Colors.Brown
+            });
+        }
+        ChessBoardItemsControl.ItemsSource = list;
+    }
+
     private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!_controller.IsRunning)
-        {
-            return;
-        }
+        if (!AnyModeBusy) return;
 
-        // Graceful stop: keep window open, request stop, close after completion.
         e.Cancel = true;
-        if (_isClosingAfterStop)
+
+        if (_chessController.IsRunning)
         {
-            // Already stopping/closing; just wait.
-            return;
+            _isClosingAfterChessCancel = true;
+            StatusTextBlock.Text = "Window close requested. Waiting for the current chess AI response, then the game will stop before closing...";
+            ChessCancelButton.IsEnabled = false;
+            _chessController.RequestCancel(this);
+        }
+        else if (_controller.IsRunning)
+        {
+            _isClosingAfterStop = true;
+            StatusTextBlock.Text = "Window close requested. Waiting for the current response to finish and be saved before closing...";
+            StopButton.IsEnabled = false;
+            _controller.RequestStopForClose(this);
         }
 
-        _isClosingAfterStop = true;
-        StatusTextBlock.Text = "Window close requested. Waiting for the current response to finish and be saved before closing...";
-        StopButton.IsEnabled = false;
-        _controller.RequestStopForClose(this);
         UpdateUiState();
-
-        // Safety: if it never completes (shouldn't happen), don't deadlock the UI.
-        // The OnStateChanged handler will close when idle.
         await Task.CompletedTask;
     }
 

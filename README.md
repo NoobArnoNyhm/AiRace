@@ -13,6 +13,7 @@ A simple Windows WPF desktop app that makes two user-selected Ollama models disc
 - Shows an approximate context-usage estimate per request and cumulative totals per model (and uses Ollama token counts when the server reports them).
 - Saves the transcript to a UTF-8 text file after every completed response.
 - **Stop** is graceful: the in-flight response is not cancelled; it is displayed/saved, then the loop stops.
+- Chess mode: a separate **Chess** tab where the two selected models play against each other. Model A plays White and moves first; Model B plays Black. The board and move list update on each legal UCI move. Invalid moves trigger a retry prompt to the same model; five invalid moves in a row for a turn forfeits the game. **Cancel** waits for the current response, records it if legal (or logs the invalid attempt), then stops without requesting another move.
 
 ## Requirements
 
@@ -78,11 +79,13 @@ If the app shows a connection error:
 
 ## Chat files
 
-- Saved under `chats/` in the application's base directory (next to the executable).
+- Discussion chats are saved under `chats/` in the application's base directory (next to the executable).
+- Chess game logs are saved under `chats/chess/` using the same collision-safe timestamped naming.
 - File name format: `YYYY-MM-DD_hh_mm.txt` (local 24-hour time).
 - If a file already exists for the same minute, a suffix is added: `YYYY-MM-DD_hh_mm_2.txt`, `YYYY-MM-DD_hh_mm_3.txt`, etc. The existing file is never overwritten.
 - Each file contains a header (local start time, model A/B mapping, shared system prompt, original topic) and then one entry per completed response.
 - Writes are flushed before the next request. If saving fails, the conversation stops, the latest response is shown in the UI, and the error is reported (the unsaved response is not sent to the other model).
+- Chess log entries include legal moves, invalid attempts, cancel, and the final result.
 
 ## Context/history limitation (important)
 
@@ -114,7 +117,7 @@ Tests use a fake HTTP handler and temporary directories (no real Ollama/model re
 dotnet test tests/AiRace.Tests/AiRace.Tests.csproj -c Release
 ```
 
-The tests cover model discovery parsing/errors, prompt/context construction (human-chat perspective, no model-identity leakage), alternating turns with full-history requests, file naming/collision handling, stop behavior, and failure handling.
+The tests cover model discovery parsing/errors, prompt/context construction (human-chat perspective, no model-identity leakage), alternating turns with full-history requests, file naming/collision handling, stop behavior, failure handling, chess UCI validation/checkmate detection, chess prompt construction, chess game alternation/retry/forfeit/cancel, and chess logging. Chess rules validation uses the `Gera.Chess` NuGet package.
 
 ## Manual smoke check (real Ollama)
 
@@ -124,5 +127,6 @@ The tests cover model discovery parsing/errors, prompt/context construction (hum
 4. Confirm turns alternate (A then B), UI stays responsive, and the chat file appears in `chats/`.
 5. Confirm the context-usage line updates after each response.
 6. Click **Stop** during generation and confirm the current response is saved and no next request starts.
+7. Open the **Chess** tab, start a game, confirm board/moves update, and test Cancel and invalid-move retry behavior.
 
 If the Ollama server is unavailable, this real integration check cannot be performed; automated tests still validate the request/loop/persistence logic.
