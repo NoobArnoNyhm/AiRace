@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:infra="clr-namespace:AiRace.Infrastructure"
         mc:Ignorable="d"
         Title="AI Conversation Race" Height="820" Width="1150" MinHeight="650" MinWidth="950"
         Closing="Window_Closing">
@@ -16,9 +17,7 @@
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" TextWrapping="Wrap" Margin="0,0,0,10"
-                   Text="Choose two Ollama models. Use Discussion for a conversation or Chess for an AI-vs-AI game. Model A speaks first / plays White."
-
-        />
+                   Text="Choose two Ollama models. Use Discussion for a conversation or Chess for an AI-vs-AI game. Model A speaks first / plays White." />
 
         <Grid Grid.Row="1" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
@@ -28,25 +27,28 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                <TextBlock x:Name="ModelALabel" Text="Model A (speaks first / White)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                <ComboBox x:Name="ModelAComboBox" MinWidth="280" IsEditable="False" SelectionChanged="ModelSelectionChanged" />
+                <TextBlock Text="Model A (speaks first / White)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ComboBox MinWidth="280" IsEditable="False"
+                          ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModelA}"
+                          IsEnabled="{Binding CanSelectModels}" />
             </StackPanel>
 
             <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                <TextBlock x:Name="ModelBLabel" Text="Model B (speaks second / Black)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                <ComboBox x:Name="ModelBComboBox" MinWidth="280" IsEditable="False" SelectionChanged="ModelSelectionChanged" />
+                <TextBlock Text="Model B (speaks second / Black)" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ComboBox MinWidth="280" IsEditable="False"
+                          ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModelB}"
+                          IsEnabled="{Binding CanSelectModels}" />
             </StackPanel>
 
             <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
-                <Button x:Name="RefreshModelsButton" Content="Refresh models" Padding="12,6" Click="RefreshModelsButton_Click" />
+                <Button Content="Refresh models" Padding="12,6" Command="{Binding RefreshModelsCommand}" />
             </StackPanel>
         </Grid>
 
-        <TabControl Grid.Row="2" x:Name="ModeTabControl" SelectionChanged="ModeTabControl_SelectionChanged">
-            <TabItem Header="Discussion">
+        <TabControl Grid.Row="2">
+            <TabItem Header="Discussion" DataContext="{Binding Discussion}">
                 <Grid Margin="8">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
@@ -61,30 +63,35 @@
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Text="Topic / statement (required)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBox Grid.Row="1" x:Name="TopicTextBox" AcceptsReturn="True" TextWrapping="Wrap"
+                        <TextBox Grid.Row="1" AcceptsReturn="True" TextWrapping="Wrap"
                                  VerticalScrollBarVisibility="Auto" MinHeight="60" MaxHeight="120" Margin="0,0,0,8"
-                                 TextChanged="TopicTextBox_TextChanged"/>
+                                 Text="{Binding Topic, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanEditInputs}"/>
 
                         <TextBlock Grid.Row="2" Text="Shared system prompt (optional, sent unchanged to both models)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBox Grid.Row="3" x:Name="SystemPromptTextBox" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto" MinHeight="70" MaxHeight="140"/>
+                        <TextBox Grid.Row="3" AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" MinHeight="70" MaxHeight="140"
+                                 Text="{Binding SystemPrompt, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanEditInputs}"/>
                     </Grid>
 
                     <GroupBox Grid.Row="1" Header="Conversation transcript" Margin="0,0,0,8" MinHeight="200">
-                        <TextBox x:Name="TranscriptTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                        <TextBox IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                 FontFamily="Consolas" FontSize="12" />
+                                 FontFamily="Consolas" FontSize="12"
+                                 Text="{Binding Transcript, Mode=OneWay}"
+                                 infra:TextBoxAutoScroll.IsEnabled="True"/>
                     </GroupBox>
 
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8" VerticalAlignment="Top">
-                        <Button x:Name="StartButton" Content="Start" Width="100" Padding="8,6" Margin="0,0,8,0" Click="StartButton_Click"/>
-                        <Button x:Name="StopButton" Content="Stop" Width="100" Padding="8,6" Margin="0,0,8,0" Click="StopButton_Click" IsEnabled="False"/>
-                        <TextBlock x:Name="StateTextBlock" VerticalAlignment="Center" FontWeight="SemiBold" Text="State: Idle"/>
+                    <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,0" VerticalAlignment="Center">
+                        <Button Content="Start" Width="100" Padding="8,6" Margin="0,0,8,0" Command="{Binding StartCommand}"/>
+                        <Button Content="Stop" Width="100" Padding="8,6" Margin="0,0,8,0" Command="{Binding StopCommand}"/>
+                        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding StateText}"/>
                     </StackPanel>
                 </Grid>
             </TabItem>
 
-            <TabItem Header="Chess">
+            <TabItem Header="Chess" DataContext="{Binding Chess}">
                 <Grid Margin="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="360"/>
@@ -98,8 +105,10 @@
 
                     <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,0,0,8">
                         <TextBlock Text="Shared chess system prompt (both models receive this unchanged)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBox x:Name="ChessSystemPromptTextBox" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto" MinHeight="60" MaxHeight="110"/>
+                        <TextBox AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" MinHeight="60" MaxHeight="110"
+                                 Text="{Binding SystemPrompt, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanEditInputs}"/>
                     </StackPanel>
 
                     <GroupBox Grid.Row="1" Grid.Column="0" Header="Chessboard" Margin="0,0,8,0">
@@ -109,7 +118,7 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <ItemsControl x:Name="ChessBoardItemsControl" Grid.Row="0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <ItemsControl Grid.Row="0" ItemsSource="{Binding Squares}" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <UniformGrid Columns="8" Rows="8" Width="320" Height="320"/>
@@ -130,20 +139,22 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <TextBlock x:Name="ChessTurnTextBlock" Grid.Row="1" TextWrapping="Wrap" Margin="0,8,0,0"
-                                       FontWeight="SemiBold" Text="White to move. Chess game not started."/>
+                            <TextBlock Grid.Row="1" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       FontWeight="SemiBold" Text="{Binding TurnText}"/>
                         </Grid>
                     </GroupBox>
 
                     <GroupBox Grid.Row="1" Grid.Column="1" Header="Moves / game log" MinHeight="240">
-                        <TextBox x:Name="ChessMovesTextBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"/>
+                        <TextBox IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"
+                                 Text="{Binding MovesLog, Mode=OneWay}"
+                                 infra:TextBoxAutoScroll.IsEnabled="True"/>
                     </GroupBox>
 
                     <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button x:Name="ChessStartButton" Content="Start chess game" Width="130" Padding="8,6" Margin="0,0,8,0" Click="ChessStartButton_Click"/>
-                        <Button x:Name="ChessCancelButton" Content="Cancel" Width="100" Padding="8,6" Margin="0,0,8,0" Click="ChessCancelButton_Click" IsEnabled="False"/>
-                        <TextBlock x:Name="ChessStateTextBlock" VerticalAlignment="Center" FontWeight="SemiBold" Text="Chess state: Idle"/>
+                        <Button Content="Start chess game" Width="130" Padding="8,6" Margin="0,0,8,0" Command="{Binding StartCommand}"/>
+                        <Button Content="Cancel" Width="100" Padding="8,6" Margin="0,0,8,0" Command="{Binding CancelCommand}"/>
+                        <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" Text="{Binding StateText}"/>
                     </StackPanel>
                 </Grid>
             </TabItem>
@@ -151,10 +162,8 @@
 
         <Border Grid.Row="3" BorderBrush="#DDD" BorderThickness="1" Padding="8" Background="#FAFAFA" Margin="0,8,0,0">
             <StackPanel>
-                <TextBlock x:Name="StatusTextBlock" TextWrapping="Wrap"
-                           Text="Ready. Configure the Ollama URL in appsettings.json if needed, then refresh models." />
-                <TextBlock x:Name="ContextUsageTextBlock" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#444"
-                           Text="Context usage: (no requests yet). Estimates are approximate; Ollama token counts shown when reported." />
+                <TextBlock TextWrapping="Wrap" Text="{Binding StatusText}" />
+                <TextBlock TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#444" Text="{Binding ContextUsageText}" />
             </StackPanel>
         </Border>
 

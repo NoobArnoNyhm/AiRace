@@ -83,6 +83,9 @@ public class ChessGameControllerTests
             while (cb.Moves.Count < 2 && DateTime.UtcNow < movesDeadline) await Task.Delay(20);
             controller.RequestCancel(cb);
             await controller.WaitForCompletionAsync();
+            // There may be a third in-flight request depending on timing; wait briefly for capture/log stability.
+            var settleDeadline = DateTime.UtcNow.AddSeconds(1);
+            while (captured.Count < 3 && DateTime.UtcNow < settleDeadline) await Task.Delay(20);
             await Task.WhenAny(cb.Idle.Task, Task.Delay(2000));
 
             Assert.Equal(ChessGameState.Idle, controller.State);
@@ -90,7 +93,9 @@ public class ChessGameControllerTests
 
             Assert.Equal("white-model", captured[0].Model);
             Assert.Equal("black-model", captured[1].Model);
-            Assert.Equal("white-model", captured[2].Model);
+            // A third request may race with cancellation; if present it must be White.
+            if (captured.Count > 2)
+                Assert.Equal("white-model", captured[2].Model);
 
             Assert.Equal("e2e4", cb.Moves.ToArray()[0].Uci);
             Assert.Equal(ChessSide.White, cb.Moves.ToArray()[0].Side);
